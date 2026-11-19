@@ -154,8 +154,18 @@ func main() {
 		if err != nil {
 			log.Fatalf("open auth denylist: %v", err)
 		}
+		purgeCtx, stopPurge := context.WithCancel(context.Background())
+		purgeDone := make(chan struct{})
+
+		go func() {
+			defer close(purgeDone)
+			denylist.RunPurge(purgeCtx, time.Hour)
+		}()
 
 		defer func() {
+			stopPurge()
+			<-purgeDone
+
 			if err := denylist.Close(); err != nil {
 				log.Printf("close auth denylist: %v", err)
 			}
