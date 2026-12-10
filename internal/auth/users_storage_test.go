@@ -1,0 +1,129 @@
+package auth
+
+import (
+	"os"
+	"path/filepath"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+	"golang.org/x/crypto/bcrypt"
+)
+
+func openStoredUsers(t *testing.T, path string) *Users {
+	t.Helper()
+	users, err := OpenUsers(path, time.Second)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = users.Close() })
+	return users
+}
+
+// TestStoredAdminSurvivesReopening checks that an initialized admin can log
+// in after reopening the database and that the file contains no plain password.
+func TestStoredAdminSurvivesReopening(t *testing.T) {
+	path := filepath.Join(t.TempDir(), ".auth", "users.db")
+	password := "initial-admin-password-for-storage-test"
+	users := openStoredUsers(t, path)
+	require.NoError(t, users.BootstrapAdmin("admin", password))
+	require.NoError(t, users.Close())
+
+	contents, err := os.ReadFile(path)
+	require.NoError(t, err)
+	assert.NotContains(t, string(contents), password)
+
+	users = openStoredUsers(t, path)
+	role, ok := users.Check("admin", password)
+	assert.True(t, ok)
+	assert.Equal(t, RoleAdmin, role)
+
+	role, ok = users.Check("admin", "wrong-password")
+	assert.False(t, ok)
+	assert.Empty(t, role)
+}
+
+// TestBootstrapAdminPreservesExistingAccount checks that later startup
+// configuration cannot replace an existing admin or create a second one.
+func TestBootstrapAdminPreservesExistingAccount(t *testing.T) {
+	tests := []struct {
+		name     string
+		username string
+		password string
+	}{
+		{"different initial password", "admin", "replacement-password"},
+		{"different initial username", "replacement-admin", "replacement-password"},
+		{"initial credentials removed", "", ""},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "users.db")
+			users := openStoredUsers(t, path)
+			require.NoError(t, users.BootstrapAdmin("admin", "original-password"))
+			require.NoError(t, users.Close())
+
+			users = openStoredUsers(t, path)
+			require.NoError(t, users.BootstrapAdmin(tt.username, tt.password))
+			require.NoError(t, users.Close())
+
+			users = openStoredUsers(t, path)
+			role, ok := users.Check("admin", "original-password")
+			assert.True(t, ok)
+			assert.Equal(t, RoleAdmin, role)
+
+			role, ok = users.Check("admin", "replacement-password")
+			assert.False(t, ok)
+			assert.Empty(t, role)
+
+			role, ok = users.Role("replacement-admin")
+			assert.False(t, ok)
+			assert.Empty(t, role)
+		})
+	}
+}
+
+// TestBootstrapAdminAcceptsConfiguredHash checks that a bcrypt hash supplied
+// at initialization survives reopening and accepts only the original password.
+func TestBootstrapAdminAcceptsConfiguredHash(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "users.db")
+	hash, err := bcrypt.GenerateFromPassword([]byte("admin-password"), bcrypt.MinCost)
+	require.NoError(t, err)
+	users := openStoredUsers(t, path)
+	require.NoError(t, users.BootstrapAdmin("admin", string(hash)))
+	require.NoError(t, users.Close())
+
+	users = openStoredUsers(t, path)
+	role, ok := users.Check("admin", "admin-password")
+	assert.True(t, ok)
+	assert.Equal(t, RoleAdmin, role)
+
+	role, ok = users.Check("admin", string(hash))
+	assert.False(t, ok)
+	assert.Empty(t, role)
+}
+
+// TestBootstrapAdminRequiresInitialCredentials checks that an empty database
+// cannot be initialized without an admin name and a usable password.
+func TestBootstrapAdminRequiresInitialCredentials(t *testing.T) {
+	tests := []struct {
+		name     string
+		username string
+		password string
+	}{
+		{"missing name", "", "admin-password"},
+		{"missing password", "admin", ""},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "users.db")
+			users := openStoredUsers(t, path)
+			require.Error(t, users.BootstrapAdmin(tt.username, tt.password))
+			require.NoError(t, users.Close())
+
+			users = openStoredUsers(t, path)
+			require.NoError(t, users.BootstrapAdmin("admin", "valid-password"))
+			role, ok := users.Check("admin", "valid-password")
+			assert.True(t, ok)
+			assert.Equal(t, RoleAdmin, role)
+		})
+	}
+}

@@ -46,12 +46,15 @@ const (
 // group does and every route is open.
 func (s *Server) Routes() http.Handler {
 	r := chi.NewRouter()
+	csrf := http.NewCrossOriginProtection()
+
 	r.Use(
 		httplog.RequestLogger(slog.Default(), &httplog.Options{
 			RecoverPanics: true,
 			Schema:        httplog.SchemaECS,
 		}),
 		requestID,
+		csrf.Handler,
 		middleware.CleanPath,
 		middleware.GetHead,
 	)

@@ -3,8 +3,12 @@ package auth
 import (
 	"crypto/rand"
 	"fmt"
+	"os"
+	"path/filepath"
 	"strings"
+	"time"
 
+	"go.etcd.io/bbolt"
 	"golang.org/x/crypto/bcrypt"
 )
 
@@ -18,8 +22,19 @@ type user struct {
 // is filled by Add before the server starts and only read afterwards, so
 // concurrent Checks need no lock.
 type Users struct {
+	db     *bbolt.DB
 	byName map[string]user
 	dummy  []byte
+}
+
+type storedUser struct {
+	Role         Role   `json:"role"`
+	PasswordHash string `json:"password_hash"`
+	AuthVersion  uint64 `json:"auth_version"`
+}
+
+func (u *Users) Close() error {
+	return u.db.Close()
 }
 
 // NewUsers returns an empty Users. It hashes a random string at the cost Add
@@ -38,24 +53,29 @@ func NewUsers() (*Users, error) {
 // put the password itself in the environment. A password over bcrypt's 72
 // bytes or a malformed hash is an error; the error never quotes the value.
 func (u *Users) Add(name, password string, role Role) error {
-	var hash []byte
-
-	if strings.HasPrefix(password, "$2") {
-		hash = []byte(password)
-
-		if _, err := bcrypt.Cost(hash); err != nil {
-			return fmt.Errorf("password of %s: %w", name, err)
-		}
-	} else {
-		var err error
-		hash, err = bcrypt.GenerateFromPassword([]byte(password), bcrypt.DefaultCost)
-		if err != nil {
-			return fmt.Errorf("password of %s: %w", name, err)
-		}
+	hash, err := configuredPasswordHash(name, password)
+	if err != nil {
+		return err
 	}
 
 	u.byName[name] = user{role: role, hash: hash}
 	return nil
+}
+
+func configuredPasswordHash(name, password string) ([]byte, error) {
+	if strings.HasPrefix(password, "$2") {
+		hash := []byte(password)
+		if _, err := bcrypt.Cost(hash); err != nil {
+			return nil, fmt.Errorf("password of %s: %w", name, err)
+		}
+		return hash, nil
+	}
+
+	hash, err := bcrypt.GenerateFromPassword([]byte(password), bcrypt.DefaultCost)
+	if err != nil {
+		return nil, fmt.Errorf("password of %s: %w", name, err)
+	}
+	return hash, nil
 }
 
 // Check reports the role of name if password is its password. A wrong
@@ -85,4 +105,34 @@ func (u *Users) Check(name, password string) (Role, bool) {
 func (u *Users) Role(name string) (Role, bool) {
 	entry, found := u.byName[name]
 	return entry.role, found
+}
+
+var usersBucket = []byte("users")
+
+func OpenUsers(path string, timeout time.Duration) (*Users, error) {
+	users, err := NewUsers()
+	if err != nil {
+		return nil, err
+	}
+
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		return nil, fmt.Errorf("create users database directory: %w", err)
+	}
+
+	db, err := bbolt.Open(path, 0o600, &bbolt.Options{Timeout: timeout})
+	if err != nil {
+		return nil, fmt.Errorf("open users database: %w", err)
+	}
+
+	err = db.Update(func(tx *bbolt.Tx) error {
+		_, err := tx.CreateBucketIfNotExists(usersBucket)
+		return err
+	})
+	if err != nil {
+		_ = db.Close()
+		return nil, fmt.Errorf("create users bucket: %w", err)
+	}
+
+	users.db = db
+	return users, nil
 }
