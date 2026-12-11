@@ -154,3 +154,39 @@ func hasAdmin(bucket *bbolt.Bucket) (bool, error) {
 
 	return false, nil
 }
+
+func (u *Users) BootstrapAdmin(name, password string) error {
+	return u.db.Update(func(tx *bbolt.Tx) error {
+		bucket := tx.Bucket(usersBucket)
+		exists, err := hasAdmin(bucket)
+		if err != nil {
+			return err
+		}
+		if exists {
+			return nil
+		}
+
+		if name == "" || password == "" {
+			return fmt.Errorf("initial admin name and password are required")
+		}
+		if bucket.Get([]byte(name)) != nil {
+			return fmt.Errorf("initial admin name %q is already in use", name)
+		}
+
+		hash, err := configuredPasswordHash(name, password)
+		if err != nil {
+			return err
+		}
+
+		account := storedUser{
+			Role:         RoleAdmin,
+			PasswordHash: string(hash),
+			AuthVersion:  1,
+		}
+		data, err := json.Marshal(account)
+		if err != nil {
+			return fmt.Errorf("encode initial admin: %w", err)
+		}
+		return bucket.Put([]byte(name), data)
+	})
+}
