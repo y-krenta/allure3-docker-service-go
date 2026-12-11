@@ -111,11 +111,6 @@ func (u *Users) Role(name string) (Role, bool) {
 var usersBucket = []byte("users")
 
 func OpenUsers(path string, timeout time.Duration) (*Users, error) {
-	users, err := NewUsers()
-	if err != nil {
-		return nil, err
-	}
-
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return nil, fmt.Errorf("create users database directory: %w", err)
 	}
@@ -132,6 +127,12 @@ func OpenUsers(path string, timeout time.Duration) (*Users, error) {
 	if err != nil {
 		_ = db.Close()
 		return nil, fmt.Errorf("create users bucket: %w", err)
+	}
+
+	users, err := NewUsers()
+	if err != nil {
+		_ = db.Close()
+		return nil, err
 	}
 
 	users.db = db
@@ -189,4 +190,28 @@ func (u *Users) BootstrapAdmin(name, password string) error {
 		}
 		return bucket.Put([]byte(name), data)
 	})
+}
+
+func (u *Users) storedUserByName(name string) (storedUser, bool, error) {
+	var account storedUser
+	var found bool
+
+	err := u.db.View(func(tx *bbolt.Tx) error {
+		bucket := tx.Bucket(usersBucket)
+		data := bucket.Get([]byte(name))
+		if data == nil {
+			return nil
+		}
+
+		if err := json.Unmarshal(data, &account); err != nil {
+			return fmt.Errorf("decode user %q: %w", name, err)
+		}
+
+		found = true
+		return nil
+	})
+	if err != nil {
+		return storedUser{}, false, err
+	}
+	return account, found, nil
 }
