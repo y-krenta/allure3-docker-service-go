@@ -84,7 +84,20 @@ func configuredPasswordHash(name, password string) ([]byte, error) {
 // bcrypt comparison, so neither the answer nor its timing tells whether the
 // name exists.
 func (u *Users) Check(name, password string) (Role, bool) {
-	entry, found := u.byName[name]
+	var entry user
+	var found bool
+
+	if u.db == nil {
+		entry, found = u.byName[name]
+	} else {
+		account, ok, err := u.storedUserByName(name)
+		if err != nil {
+			return "", false
+		}
+		found = ok
+		entry = user{role: account.Role, hash: []byte(account.PasswordHash)}
+	}
+
 	if !found {
 		_ = bcrypt.CompareHashAndPassword(u.dummy, []byte(password))
 		return "", false
@@ -93,7 +106,6 @@ func (u *Users) Check(name, password string) (Role, bool) {
 	if bcrypt.CompareHashAndPassword(entry.hash, []byte(password)) != nil {
 		return "", false
 	}
-
 	return entry.role, true
 }
 
