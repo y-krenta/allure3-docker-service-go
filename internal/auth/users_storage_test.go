@@ -42,6 +42,54 @@ func TestStoredAdminSurvivesReopening(t *testing.T) {
 	assert.Empty(t, role)
 }
 
+// TestStoredViewerSurvivesReopening checks that a viewer added to a database
+// can log in after the database is reopened.
+func TestStoredViewerSurvivesReopening(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "users.db")
+	users := openStoredUsers(t, path)
+	require.NoError(t, users.Add("reader", "viewer-password", RoleViewer))
+	require.NoError(t, users.Close())
+
+	reopened := openStoredUsers(t, path)
+	role, ok := reopened.Check("reader", "viewer-password")
+	require.True(t, ok, "stored viewer should be able to log in")
+	assert.Equal(t, RoleViewer, role)
+}
+
+// TestAddPreservesStoredViewerPassword checks that repeated startup with a
+// different configured password preserves the viewer's saved credentials.
+func TestAddPreservesStoredViewerPassword(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "users.db")
+	users := openStoredUsers(t, path)
+	require.NoError(t, users.Add("bob", "original-password", RoleViewer))
+	require.NoError(t, users.Close())
+
+	reopened := openStoredUsers(t, path)
+	require.NoError(t, reopened.Add("bob", "replacement-password", RoleViewer))
+	role, ok := reopened.Check("bob", "original-password")
+	assert.True(t, ok, "the original password must still work")
+	assert.Equal(t, RoleViewer, role)
+	_, ok = reopened.Check("bob", "replacement-password")
+	assert.False(t, ok)
+}
+
+// TestAddRejectsStoredRoleConflict checks that adding a viewer under an admin's
+// login returns an error and preserves the admin's credentials and role.
+func TestAddRejectsStoredRoleConflict(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "users.db")
+	users := openStoredUsers(t, path)
+	require.NoError(t, users.BootstrapAdmin("alice", "admin-password"))
+	assert.Error(t, users.Add("alice", "viewer-password", RoleViewer))
+	require.NoError(t, users.Close())
+
+	reopened := openStoredUsers(t, path)
+	role, ok := reopened.Check("alice", "admin-password")
+	require.True(t, ok)
+	assert.Equal(t, RoleAdmin, role)
+	_, ok = reopened.Check("alice", "viewer-password")
+	assert.False(t, ok)
+}
+
 // TestStoredRoleSurvivesReopening checks that Role finds the saved admin by login.
 func TestStoredRoleSurvivesReopening(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "users.db")

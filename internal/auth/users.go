@@ -54,13 +54,45 @@ func NewUsers() (*Users, error) {
 // put the password itself in the environment. A password over bcrypt's 72
 // bytes or a malformed hash is an error; the error never quotes the value.
 func (u *Users) Add(name, password string, role Role) error {
-	hash, err := configuredPasswordHash(name, password)
-	if err != nil {
-		return err
+	if u.db == nil {
+		hash, err := configuredPasswordHash(name, password)
+		if err != nil {
+			return err
+		}
+		u.byName[name] = user{role: role, hash: hash}
+		return nil
 	}
 
-	u.byName[name] = user{role: role, hash: hash}
-	return nil
+	return u.db.Update(func(tx *bbolt.Tx) error {
+		bucket := tx.Bucket(usersBucket)
+		key := []byte(name)
+
+		if data := bucket.Get(key); data != nil {
+			var existing storedUser
+			if err := json.Unmarshal(data, &existing); err != nil {
+				return fmt.Errorf("decode user %q: %w", name, err)
+			}
+			if existing.Role != role {
+				return fmt.Errorf("user %q already has role %q", name, existing.Role)
+			}
+			return nil
+		}
+
+		hash, err := configuredPasswordHash(name, password)
+		if err != nil {
+			return err
+		}
+		account := storedUser{
+			Role:         role,
+			PasswordHash: string(hash),
+			AuthVersion:  1,
+		}
+		data, err := json.Marshal(account)
+		if err != nil {
+			return fmt.Errorf("encode user %q: %w", name, err)
+		}
+		return bucket.Put(key, data)
+	})
 }
 
 // configuredPasswordHash prepares a bcrypt hash from the configured password.
