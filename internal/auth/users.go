@@ -19,9 +19,8 @@ type user struct {
 	hash []byte
 }
 
-// Users checks login credentials against the accounts given at startup. It
-// is filled by Add before the server starts and only read afterwards, so
-// concurrent Checks need no lock.
+// Users checks login credentials using accounts held in memory by [NewUsers]
+// or stored in the database opened by [OpenUsers].
 type Users struct {
 	db     *bbolt.DB
 	byName map[string]user
@@ -34,6 +33,7 @@ type storedUser struct {
 	AuthVersion  uint64 `json:"auth_version"`
 }
 
+// Close releases the database and file lock acquired by [OpenUsers].
 func (u *Users) Close() error {
 	return u.db.Close()
 }
@@ -63,6 +63,8 @@ func (u *Users) Add(name, password string, role Role) error {
 	return nil
 }
 
+// configuredPasswordHash prepares a bcrypt hash from the configured password.
+// A value starting with "$2" is treated as an existing hash.
 func configuredPasswordHash(name, password string) ([]byte, error) {
 	if strings.HasPrefix(password, "$2") {
 		hash := []byte(password)
@@ -79,10 +81,9 @@ func configuredPasswordHash(name, password string) ([]byte, error) {
 	return hash, nil
 }
 
-// Check reports the role of name if password is its password. A wrong
-// password and an unknown name fail alike and take as long: both cost one
-// bcrypt comparison, so neither the answer nor its timing tells whether the
-// name exists.
+// Check returns the user's role when the password matches. For an unknown
+// login it compares the password against a dummy hash. A database read error
+// also causes authentication to fail.
 func (u *Users) Check(name, password string) (Role, bool) {
 	var entry user
 	var found bool
@@ -116,12 +117,23 @@ func (u *Users) Check(name, password string) (Role, bool) {
 // Unlike Check it is not constant-time, which is safe only because such a
 // token is signed by this service and so names no user it did not have.
 func (u *Users) Role(name string) (Role, bool) {
-	entry, found := u.byName[name]
-	return entry.role, found
+	if u.db == nil {
+		entry, found := u.byName[name]
+		return entry.role, found
+	}
+
+	account, found, err := u.storedUserByName(name)
+	if err != nil || !found {
+		return "", false
+	}
+	return account.Role, true
 }
 
 var usersBucket = []byte("users")
 
+// OpenUsers opens or creates the account database at path and initializes its
+// users bucket. Pass a positive timeout to bound the wait for the file lock.
+// The caller releases the lock with [Users.Close].
 func OpenUsers(path string, timeout time.Duration) (*Users, error) {
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return nil, fmt.Errorf("create users database directory: %w", err)
@@ -151,6 +163,8 @@ func OpenUsers(path string, timeout time.Duration) (*Users, error) {
 	return users, nil
 }
 
+// hasAdmin scans records in the caller's transaction until it finds an admin
+// or encounters a record it cannot decode.
 func hasAdmin(bucket *bbolt.Bucket) (bool, error) {
 	cursor := bucket.Cursor()
 
@@ -168,6 +182,10 @@ func hasAdmin(bucket *bbolt.Bucket) (bool, error) {
 	return false, nil
 }
 
+// BootstrapAdmin creates the first admin in a database opened by [OpenUsers].
+// If an admin already exists, it ignores the supplied credentials. Otherwise
+// it requires an unused login and a password or bcrypt hash. The lookup and
+// insertion share one write transaction.
 func (u *Users) BootstrapAdmin(name, password string) error {
 	return u.db.Update(func(tx *bbolt.Tx) error {
 		bucket := tx.Bucket(usersBucket)
@@ -204,6 +222,8 @@ func (u *Users) BootstrapAdmin(name, password string) error {
 	})
 }
 
+// storedUserByName looks up a login and decodes its record inside a read
+// transaction. A missing login returns a zero record, false, and a nil error.
 func (u *Users) storedUserByName(name string) (storedUser, bool, error) {
 	var account storedUser
 	var found bool

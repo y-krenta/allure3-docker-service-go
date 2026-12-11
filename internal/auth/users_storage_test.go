@@ -42,6 +42,19 @@ func TestStoredAdminSurvivesReopening(t *testing.T) {
 	assert.Empty(t, role)
 }
 
+// TestStoredRoleSurvivesReopening checks that Role finds the saved admin by login.
+func TestStoredRoleSurvivesReopening(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "users.db")
+	users := openStoredUsers(t, path)
+	require.NoError(t, users.BootstrapAdmin("alice", "initial-password"))
+	require.NoError(t, users.Close())
+
+	reopened := openStoredUsers(t, path)
+	role, found := reopened.Role("alice")
+	assert.True(t, found)
+	assert.Equal(t, RoleAdmin, role)
+}
+
 // TestBootstrapAdminPreservesExistingAccount checks that later startup
 // configuration cannot replace an existing admin or create a second one.
 func TestBootstrapAdminPreservesExistingAccount(t *testing.T) {
