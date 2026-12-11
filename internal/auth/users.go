@@ -2,6 +2,7 @@ package auth
 
 import (
 	"crypto/rand"
+	"encoding/json/v2"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -135,4 +136,21 @@ func OpenUsers(path string, timeout time.Duration) (*Users, error) {
 
 	users.db = db
 	return users, nil
+}
+
+func hasAdmin(bucket *bbolt.Bucket) (bool, error) {
+	cursor := bucket.Cursor()
+
+	for key, value := cursor.First(); key != nil; key, value = cursor.Next() {
+		var account storedUser
+		if err := json.Unmarshal(value, &account); err != nil {
+			return false, fmt.Errorf("decode user %q: %w", key, err)
+		}
+
+		if account.Role == RoleAdmin {
+			return true, nil
+		}
+	}
+
+	return false, nil
 }
