@@ -19,6 +19,28 @@ func openStoredUsers(t *testing.T, path string) *Users {
 	return users
 }
 
+// TestAuthenticateReturnsCurrentVersion checks the role and version returned
+// for valid credentials before and after a password change.
+func TestAuthenticateReturnsCurrentVersion(t *testing.T) {
+	users := openStoredUsers(t, filepath.Join(t.TempDir(), "users.db"))
+	require.NoError(t, users.BootstrapAdmin("alice", "original-password"))
+	role, version, ok := users.Authenticate("alice", "original-password")
+	require.True(t, ok)
+	assert.Equal(t, RoleAdmin, role)
+	assert.Equal(t, uint64(1), version)
+
+	require.NoError(t, users.ChangePassword("alice", "original-password", "new-password"))
+	role, version, ok = users.Authenticate("alice", "original-password")
+	assert.False(t, ok)
+	assert.Empty(t, role)
+	assert.Zero(t, version)
+
+	role, version, ok = users.Authenticate("alice", "new-password")
+	require.True(t, ok)
+	assert.Equal(t, RoleAdmin, role)
+	assert.Equal(t, uint64(2), version)
+}
+
 // TestChangePasswordPersistsVersion checks that only a successful password
 // change replaces the credentials and advances the stored account version.
 func TestChangePasswordPersistsVersion(t *testing.T) {
