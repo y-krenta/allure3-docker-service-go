@@ -17,7 +17,7 @@ import (
 func TestRoutesCrossOriginProtection(t *testing.T) {
 	s, tokens := newAuthServer(t)
 	h := s.Routes()
-	access, err := tokens.Issue("admin", auth.RoleAdmin, auth.Access)
+	access, err := tokens.Issue("admin", auth.RoleAdmin, 1, auth.Access)
 	require.NoError(t, err)
 	tests := []struct {
 		name       string

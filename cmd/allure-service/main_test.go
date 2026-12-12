@@ -63,7 +63,7 @@ func TestNewAuth(t *testing.T) {
 	assert.Equal(t, auth.RoleViewer, role)
 
 	assert.Equal(t, 10*time.Minute, tokens.AccessTTL())
-	raw, err := tokens.Issue("admin", auth.RoleAdmin, auth.Refresh)
+	raw, err := tokens.Issue("admin", auth.RoleAdmin, 1, auth.Refresh)
 	require.NoError(t, err)
 	claims, err := auth.NewTokens([]byte(cfg.JWTSecretKey), time.Minute, time.Minute).Parse(raw, auth.Refresh)
 	require.NoError(t, err)

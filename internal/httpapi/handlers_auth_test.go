@@ -200,7 +200,7 @@ func TestLoginRejectsUnreadableBodies(t *testing.T) {
 func TestAuthIsRoutedOnlyWithAuth(t *testing.T) {
 	enabled, tokens := newAuthServer(t)
 	disabled, _ := newTestServer(t)
-	refresh, err := tokens.Issue("admin", auth.RoleAdmin, auth.Refresh)
+	refresh, err := tokens.Issue("admin", auth.RoleAdmin, 1, auth.Refresh)
 	require.NoError(t, err)
 
 	routes := []struct {
@@ -282,7 +282,7 @@ func TestRequireRole(t *testing.T) {
 	foreign := auth.NewTokens([]byte("fedcba9876543210fedcba9876543210"), 15*time.Minute, 720*time.Hour)
 
 	issue := func(tk *auth.Tokens, role auth.Role, typ auth.TokenType) string {
-		raw, err := tk.Issue("someone", role, typ)
+		raw, err := tk.Issue("someone", role, 1, typ)
 		require.NoError(t, err)
 		return raw
 	}
@@ -396,7 +396,7 @@ func TestRoutesRequireRoles(t *testing.T) {
 			require.ElementsMatch(t, slices.Collect(maps.Keys(routes)), served)
 
 			issue := func(role auth.Role) string {
-				raw, err := tokens.Issue("someone", role, auth.Access)
+				raw, err := tokens.Issue("someone", role, 1, auth.Access)
 				require.NoError(t, err)
 				return raw
 			}
@@ -450,7 +450,7 @@ func TestRefreshIssuesAccessToken(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			s, tokens := newAuthServer(t)
-			refresh, err := tokens.Issue(tt.user, tt.issuedAs, auth.Refresh)
+			refresh, err := tokens.Issue(tt.user, tt.issuedAs, 1, auth.Refresh)
 			require.NoError(t, err)
 
 			w := postRefresh(s, refreshBody(refresh))
@@ -485,7 +485,7 @@ func TestRefreshRejectsBadTokens(t *testing.T) {
 	foreign := auth.NewTokens([]byte("fedcba9876543210fedcba9876543210"), 15*time.Minute, 720*time.Hour)
 
 	issue := func(tk *auth.Tokens, user string, typ auth.TokenType) string {
-		raw, err := tk.Issue(user, auth.RoleAdmin, typ)
+		raw, err := tk.Issue(user, auth.RoleAdmin, 1, typ)
 		require.NoError(t, err)
 		return raw
 	}
@@ -528,7 +528,7 @@ func TestRefreshRejectsBadTokens(t *testing.T) {
 // a valid refresh token decoded before the error.
 func TestRefreshRejectsUnreadableBodies(t *testing.T) {
 	s, tokens := newAuthServer(t)
-	refresh, err := tokens.Issue("admin", auth.RoleAdmin, auth.Refresh)
+	refresh, err := tokens.Issue("admin", auth.RoleAdmin, 1, auth.Refresh)
 	require.NoError(t, err)
 
 	tests := []struct {
@@ -569,7 +569,7 @@ func TestRefreshChecksDenylist(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			s, tokens := newAuthServer(t)
-			revoked, err := tokens.Issue("admin", auth.RoleAdmin, auth.Refresh)
+			revoked, err := tokens.Issue("admin", auth.RoleAdmin, 1, auth.Refresh)
 			require.NoError(t, err)
 			claims, err := tokens.Parse(revoked, auth.Refresh)
 			require.NoError(t, err)
@@ -577,7 +577,7 @@ func TestRefreshChecksDenylist(t *testing.T) {
 
 			raw := revoked
 			if !tt.revoked {
-				raw, err = tokens.Issue("admin", auth.RoleAdmin, auth.Refresh)
+				raw, err = tokens.Issue("admin", auth.RoleAdmin, 1, auth.Refresh)
 				require.NoError(t, err)
 			}
 			if tt.closed {

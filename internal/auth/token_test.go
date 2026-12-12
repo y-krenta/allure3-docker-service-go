@@ -35,7 +35,7 @@ func TestIssuedTokenParsesBack(t *testing.T) {
 			tokens := newTestTokens()
 			issued := time.Now()
 
-			raw, err := tokens.Issue("admin", RoleAdmin, tt.typ)
+			raw, err := tokens.Issue("admin", RoleAdmin, 1, tt.typ)
 			require.NoError(t, err)
 			got, err := tokens.Parse(raw, tt.typ)
 			require.NoError(t, err)
@@ -57,9 +57,9 @@ func TestIssuedTokenParsesBack(t *testing.T) {
 func TestIssueGivesEveryTokenItsOwnID(t *testing.T) {
 	tokens := newTestTokens()
 
-	first, err := tokens.Issue("admin", RoleAdmin, Refresh)
+	first, err := tokens.Issue("admin", RoleAdmin, 1, Refresh)
 	require.NoError(t, err)
-	second, err := tokens.Issue("admin", RoleAdmin, Refresh)
+	second, err := tokens.Issue("admin", RoleAdmin, 1, Refresh)
 	require.NoError(t, err)
 
 	a, err := tokens.Parse(first, Refresh)
@@ -74,7 +74,7 @@ func TestIssueGivesEveryTokenItsOwnID(t *testing.T) {
 // TestIssueRejectsUnknownType checks that Issue refuses a token type it has no
 // lifetime for instead of signing it with one of the others.
 func TestIssueRejectsUnknownType(t *testing.T) {
-	_, err := newTestTokens().Issue("admin", RoleAdmin, TokenType("session"))
+	_, err := newTestTokens().Issue("admin", RoleAdmin, 1, TokenType("session"))
 
 	assert.Error(t, err)
 }
@@ -104,7 +104,7 @@ func sign(t *testing.T, method jwt.SigningMethod, key []byte, typ TokenType) str
 func TestParseRejects(t *testing.T) {
 	tokens := newTestTokens()
 	issue := func(t *testing.T, tk *Tokens, typ TokenType) string {
-		raw, err := tk.Issue("admin", RoleAdmin, typ)
+		raw, err := tk.Issue("admin", RoleAdmin, 1, typ)
 		require.NoError(t, err)
 		return raw
 	}
@@ -140,7 +140,7 @@ func TestParseRejects(t *testing.T) {
 // anyone can decode: the registered ones and our role, typ and auth_version, with no other
 // field leaking into the payload.
 func TestTokenClaimNames(t *testing.T) {
-	raw, err := newTestTokens().Issue("viewer", RoleViewer, Access)
+	raw, err := newTestTokens().Issue("viewer", RoleViewer, 1, Access)
 	require.NoError(t, err)
 
 	parts := strings.Split(raw, ".")

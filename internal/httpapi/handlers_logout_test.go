@@ -37,7 +37,7 @@ func TestLogoutRevokesRefresh(t *testing.T) {
 			require.NoError(t, err)
 			role, ok := s.users.Role(user)
 			require.True(t, ok)
-			other, err := tokens.Issue(user, role, auth.Refresh)
+			other, err := tokens.Issue(user, role, 1, auth.Refresh)
 			require.NoError(t, err)
 
 			w := postLogout(h, "application/json", refreshBody(pair.RefreshToken))
@@ -67,7 +67,7 @@ func TestLogoutRejectsBadTokens(t *testing.T) {
 	expired := auth.NewTokens([]byte(testSecret), 15*time.Minute, -time.Minute)
 	foreign := auth.NewTokens([]byte("fedcba9876543210fedcba9876543210"), 15*time.Minute, 720*time.Hour)
 	issue := func(tk *auth.Tokens, typ auth.TokenType) string {
-		raw, err := tk.Issue("admin", auth.RoleAdmin, typ)
+		raw, err := tk.Issue("admin", auth.RoleAdmin, 1, typ)
 		require.NoError(t, err)
 		return raw
 	}
@@ -114,7 +114,7 @@ func TestLogoutRejectsBadTokens(t *testing.T) {
 func TestLogoutRejectsUnreadableBodies(t *testing.T) {
 	s, tokens := newAuthServer(t)
 	h := s.Routes()
-	raw, err := tokens.Issue("admin", auth.RoleAdmin, auth.Refresh)
+	raw, err := tokens.Issue("admin", auth.RoleAdmin, 1, auth.Refresh)
 	require.NoError(t, err)
 	claims, err := tokens.Parse(raw, auth.Refresh)
 	require.NoError(t, err)
@@ -146,7 +146,7 @@ func TestLogoutRejectsUnreadableBodies(t *testing.T) {
 // returns the generic 500 response rather than announcing a successful logout.
 func TestLogoutFailsWhenDenylistCannotWrite(t *testing.T) {
 	s, tokens := newAuthServer(t)
-	raw, err := tokens.Issue("admin", auth.RoleAdmin, auth.Refresh)
+	raw, err := tokens.Issue("admin", auth.RoleAdmin, 1, auth.Refresh)
 	require.NoError(t, err)
 	require.NoError(t, s.denylist.Close())
 
