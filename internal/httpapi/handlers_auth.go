@@ -42,20 +42,20 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	role, ok := s.users.Check(req.Username, req.Password)
+	role, version, ok := s.users.Authenticate(req.Username, req.Password)
 	if !ok {
 		writeError(w, r, http.StatusUnauthorized, "invalid username or password")
 		return
 	}
 
-	access, err := s.tokens.Issue(req.Username, role, auth.Access)
+	access, err := s.tokens.Issue(req.Username, role, version, auth.Access)
 	if err != nil {
 		slog.Error("failed to issue access token", "err", err)
 		http.Error(w, msgInternalError, http.StatusInternalServerError)
 		return
 	}
 
-	refresh, err := s.tokens.Issue(req.Username, role, auth.Refresh)
+	refresh, err := s.tokens.Issue(req.Username, role, version, auth.Refresh)
 	if err != nil {
 		slog.Error("failed to issue refresh token", "err", err)
 		http.Error(w, msgInternalError, http.StatusInternalServerError)
@@ -108,7 +108,7 @@ func (s *Server) refresh(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	access, err := s.tokens.Issue(claims.Subject, role, auth.Access)
+	access, err := s.tokens.Issue(claims.Subject, role, claims.AuthVersion, auth.Access)
 	if err != nil {
 		slog.Error("failed to issue access token", "err", err)
 		http.Error(w, msgInternalError, http.StatusInternalServerError)

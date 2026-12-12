@@ -56,10 +56,9 @@ func NewTokens(secret []byte, accessTTL, refreshTTL time.Duration) *Tokens {
 	}
 }
 
-// Issue signs a token of type typ for user with role, living for that type's
-// TTL. Every token gets its own jti, so that logout can revoke exactly one.
-// An unknown typ is an error rather than a token with a guessed lifetime.
-func (t *Tokens) Issue(user string, role Role, typ TokenType) (string, error) {
+// Issue signs an access or refresh token with the supplied account version.
+// Each token gets its own ID and the lifetime configured for its type.
+func (t *Tokens) Issue(user string, role Role, version uint64, typ TokenType) (string, error) {
 	var ttl time.Duration
 	switch typ {
 	case Access:
@@ -73,12 +72,13 @@ func (t *Tokens) Issue(user string, role Role, typ TokenType) (string, error) {
 	id := uuid.NewV7()
 	now := time.Now()
 	claims := Claims{
-		Role:      role,
-		Type:      typ,
-		Subject:   user,
-		ID:        id.String(),
-		IssuedAt:  jwt.NewNumericDate(now),
-		ExpiresAt: jwt.NewNumericDate(now.Add(ttl)),
+		Role:        role,
+		Type:        typ,
+		AuthVersion: version,
+		Subject:     user,
+		ID:          id.String(),
+		IssuedAt:    jwt.NewNumericDate(now),
+		ExpiresAt:   jwt.NewNumericDate(now.Add(ttl)),
 	}
 
 	return jwt.NewWithClaims(jwt.SigningMethodHS256, claims).SignedString(t.secret)
