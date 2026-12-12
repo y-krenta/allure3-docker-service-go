@@ -145,6 +145,12 @@ func main() {
 			log.Fatalf("invalid security configuration: %v", err)
 		}
 
+		defer func() {
+			if err := users.Close(); err != nil {
+				log.Printf("close auth users: %v", err)
+			}
+		}()
+
 		if u.Scheme == "http" {
 			log.Printf("[WARN] SECURITY_ENABLED with an http:// PUBLIC_BASE_URL: passwords and tokens cross the network unencrypted")
 		}
@@ -216,25 +222,21 @@ func describeHeap(mb int) string {
 	return strconv.Itoa(mb) + " MB"
 }
 
-// newAuth builds what EnableAuth takes from the configuration: the admin, the
-// viewer if one is configured, and tokens signed with JWT_SECRET_KEY under
-// the configured TTLs. It relies on config.Load having checked that the
-// admin is set and the viewer whole or absent; what is left to fail is a
-// password bcrypt cannot take, and the error names the user, never the
-// password. It costs a bcrypt hash per user and one more for Check's dummy,
-// all at startup.
 func newAuth(cfg config.Config) (*auth.Users, *auth.Tokens, error) {
-	users, err := auth.NewUsers()
+	path := filepath.Join(cfg.ProjectsDir, ".auth", "users.db")
+	users, err := auth.OpenUsers(path, time.Second)
 	if err != nil {
 		return nil, nil, err
 	}
 
-	if err := users.Add(cfg.SecurityUser, cfg.SecurityPass, auth.RoleAdmin); err != nil {
+	if err := users.BootstrapAdmin(cfg.SecurityUser, cfg.SecurityPass); err != nil {
+		_ = users.Close()
 		return nil, nil, err
 	}
 
 	if cfg.SecurityViewerUser != "" {
 		if err := users.Add(cfg.SecurityViewerUser, cfg.SecurityViewerPass, auth.RoleViewer); err != nil {
+			_ = users.Close()
 			return nil, nil, err
 		}
 	}
