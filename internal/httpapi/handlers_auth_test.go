@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/go-chi/chi/v5"
+	"github.com/golang-jwt/jwt/v5"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -101,6 +102,37 @@ func TestLoginIssuesTokens(t *testing.T) {
 			assert.Equal(t, tt.role, refresh.Role)
 		})
 	}
+}
+
+// TestLoginSignsCurrentAuthVersion checks both tokens across a password change.
+func TestLoginSignsCurrentAuthVersion(t *testing.T) {
+	users, err := auth.OpenUsers(filepath.Join(t.TempDir(), "users.db"), time.Second)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = users.Close() })
+	require.NoError(t, users.BootstrapAdmin("alice", "initial-password"))
+	s, _ := newTestServer(t)
+	tokens := auth.NewTokens([]byte(testSecret), time.Minute, time.Hour)
+	s.EnableAuth(users, tokens, false, nil)
+
+	checkLogin := func(password, version string) {
+		t.Helper()
+		w := postLogin(s, fmt.Sprintf(`{"username":"alice","password":%q}`, password))
+		require.Equal(t, http.StatusOK, w.Code)
+		var resp loginResponse
+		require.NoError(t, json.Unmarshal(w.Body.Bytes(), &resp))
+		for kind, raw := range map[string]string{"access": resp.AccessToken, "refresh": resp.RefreshToken} {
+			claims := jwt.MapClaims{}
+			_, err := jwt.ParseWithClaims(raw, claims, func(*jwt.Token) (any, error) {
+				return []byte(testSecret), nil
+			}, jwt.WithValidMethods([]string{"HS256"}), jwt.WithJSONNumber())
+			require.NoError(t, err)
+			assert.Equal(t, json.Number(version), claims["auth_version"], "%s token", kind)
+		}
+	}
+
+	checkLogin("initial-password", "1")
+	require.NoError(t, users.ChangePassword("alice", "initial-password", "new-password"))
+	checkLogin("new-password", "2")
 }
 
 // TestLoginRejectsBadCredentials checks that a wrong password, an unknown name
