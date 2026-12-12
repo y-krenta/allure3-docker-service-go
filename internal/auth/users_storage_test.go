@@ -19,6 +19,36 @@ func openStoredUsers(t *testing.T, path string) *Users {
 	return users
 }
 
+// TestChangePasswordPersistsVersion checks that only a successful password
+// change replaces the credentials and advances the stored account version.
+func TestChangePasswordPersistsVersion(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "users.db")
+	users := openStoredUsers(t, path)
+	require.NoError(t, users.BootstrapAdmin("alice", "original-password"))
+	before, found, err := users.storedUserByName("alice")
+	require.NoError(t, err)
+	require.True(t, found)
+
+	require.Error(t, users.ChangePassword("alice", "wrong-password", "replacement-password"))
+	afterFailure, found, err := users.storedUserByName("alice")
+	require.NoError(t, err)
+	require.True(t, found)
+	require.Equal(t, before, afterFailure)
+
+	require.NoError(t, users.ChangePassword("alice", "original-password", "replacement-password"))
+	require.NoError(t, users.Close())
+	reopened := openStoredUsers(t, path)
+	role, ok := reopened.Check("alice", "replacement-password")
+	require.True(t, ok)
+	assert.Equal(t, RoleAdmin, role)
+	_, ok = reopened.Check("alice", "original-password")
+	assert.False(t, ok)
+	after, found, err := reopened.storedUserByName("alice")
+	require.NoError(t, err)
+	require.True(t, found)
+	assert.Equal(t, before.AuthVersion+1, after.AuthVersion)
+}
+
 // TestStoredAdminSurvivesReopening checks that an initialized admin can log
 // in after reopening the database and that the file contains no plain password.
 func TestStoredAdminSurvivesReopening(t *testing.T) {
