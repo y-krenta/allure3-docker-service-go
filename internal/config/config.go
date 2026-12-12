@@ -21,9 +21,11 @@ type Config struct {
 	// SecurityEnable turns on JWT auth: login, and roles on every route but
 	// health and login.
 	SecurityEnable bool `env:"SECURITY_ENABLED"`
-	// SecurityUser is the admin's login name; required with SecurityEnable.
+	// SecurityUser is the login used to create the initial admin account.
 	SecurityUser string `env:"SECURITY_USER"`
-	// SecurityPass is the admin's password.
+	// SecurityPass is the password or bcrypt hash used to create the initial
+	// admin account. Once an admin exists, both bootstrap settings are ignored
+	// by BootstrapAdmin and may be removed from the environment.
 	SecurityPass string `env:"SECURITY_PASS"`
 	// SecurityViewerUser is the read-only viewer's login name; empty means
 	// there is no viewer.
