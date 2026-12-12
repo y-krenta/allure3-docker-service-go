@@ -185,8 +185,6 @@ func TestLoadReportsEveryBadValue(t *testing.T) {
 		_, err := Load()
 
 		require.Error(t, err)
-		assert.ErrorContains(t, err, "SECURITY_USER")
-		assert.ErrorContains(t, err, "SECURITY_PASS")
 		assert.ErrorContains(t, err, "JWT_SECRET_KEY")
 	})
 }
@@ -244,8 +242,6 @@ func TestLoadRejectsIncompleteSecurity(t *testing.T) {
 		env  map[string]string
 		key  string
 	}{
-		{"no admin user", map[string]string{"SECURITY_USER": ""}, "SECURITY_USER"},
-		{"no admin password", map[string]string{"SECURITY_PASS": ""}, "SECURITY_PASS"},
 		{"no signing key", map[string]string{"JWT_SECRET_KEY": ""}, "JWT_SECRET_KEY"},
 		{"signing key one byte short", map[string]string{"JWT_SECRET_KEY": "0123456789abcdef0123456789abcde"}, "JWT_SECRET_KEY"},
 		{"viewer without a password", map[string]string{"SECURITY_VIEWER_PASS": ""}, "SECURITY_VIEWER_PASS"},
@@ -267,6 +263,30 @@ func TestLoadRejectsIncompleteSecurity(t *testing.T) {
 			for _, secret := range []string{"admin-secret-pass", "viewer-secret-pass", "0123456789abcdef"} {
 				assert.NotContains(t, err.Error(), secret)
 			}
+		})
+	}
+}
+
+// TestLoadAllowsOmittedBootstrapCredentials checks that Load passes the supplied
+// admin settings through so the account store can decide whether it needs them.
+func TestLoadAllowsOmittedBootstrapCredentials(t *testing.T) {
+	for _, tt := range []struct {
+		name, user, password string
+	}{
+		{"both omitted", "", ""},
+		{"only login supplied", "admin", ""},
+		{"only password supplied", "", "initial-password"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			setSecurity(t)
+			t.Setenv("SECURITY_USER", tt.user)
+			t.Setenv("SECURITY_PASS", tt.password)
+
+			cfg, err := Load()
+			require.NoError(t, err)
+			assert.True(t, cfg.SecurityEnable)
+			assert.Equal(t, tt.user, cfg.SecurityUser)
+			assert.Equal(t, tt.password, cfg.SecurityPass)
 		})
 	}
 }

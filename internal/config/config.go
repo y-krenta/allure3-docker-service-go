@@ -131,12 +131,6 @@ func Load() (Config, error) {
 	}
 
 	if cfg.SecurityEnable {
-		if cfg.SecurityUser == "" {
-			errs = append(errs, requiredEnv("SECURITY_USER"))
-		}
-		if cfg.SecurityPass == "" {
-			errs = append(errs, requiredEnv("SECURITY_PASS"))
-		}
 		switch {
 		case cfg.JWTSecretKey == "":
 			errs = append(errs, requiredEnv("JWT_SECRET_KEY"))
