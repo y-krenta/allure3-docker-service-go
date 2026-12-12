@@ -1,6 +1,8 @@
 package main
 
 import (
+	"os"
+	"os/exec"
 	"strings"
 	"testing"
 	"time"
@@ -65,6 +67,38 @@ func TestNewAuth(t *testing.T) {
 	claims, err := auth.NewTokens([]byte(cfg.JWTSecretKey), time.Minute, time.Minute).Parse(raw, auth.Refresh)
 	require.NoError(t, err)
 	assert.Equal(t, 48*time.Hour, claims.ExpiresAt.Sub(claims.IssuedAt.Time))
+}
+
+// TestNewAuthPreservesAdminPassword checks that a second startup uses the
+// saved admin credentials when the configured password changes.
+func TestNewAuthPreservesAdminPassword(t *testing.T) {
+	if dir := os.Getenv("TEST_NEW_AUTH_PROJECTS_DIR"); dir != "" {
+		cfg := authConfig()
+		cfg.ProjectsDir = dir
+		original := cfg.SecurityPass
+		second := os.Getenv("TEST_NEW_AUTH_STARTUP") == "second"
+		if second {
+			cfg.SecurityPass = "replacement-password"
+		}
+		users, _, err := newAuth(cfg)
+		require.NoError(t, err)
+		role, ok := users.Check(cfg.SecurityUser, original)
+		assert.True(t, ok, "original admin password must work")
+		assert.Equal(t, auth.RoleAdmin, role)
+		if second {
+			_, ok = users.Check(cfg.SecurityUser, cfg.SecurityPass)
+			assert.False(t, ok, "replacement password must be rejected")
+		}
+		return
+	}
+
+	dir := t.TempDir()
+	for _, startup := range []string{"first", "second"} {
+		cmd := exec.Command(os.Args[0], "-test.run=^TestNewAuthPreservesAdminPassword$")
+		cmd.Env = append(os.Environ(), "TEST_NEW_AUTH_PROJECTS_DIR="+dir, "TEST_NEW_AUTH_STARTUP="+startup)
+		output, err := cmd.CombinedOutput()
+		require.NoError(t, err, "%s startup: %s", startup, output)
+	}
 }
 
 // TestNewAuthWithoutViewer checks that with no viewer configured only the
