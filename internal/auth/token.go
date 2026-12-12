@@ -33,8 +33,9 @@ const (
 // carries nothing secret. RegisteredClaims is embedded by value: as a pointer
 // it would be nil when parsing and jwt would panic on it.
 type Claims struct {
-	Role Role      `json:"role"`
-	Type TokenType `json:"typ"`
+	Role        Role      `json:"role"`
+	Type        TokenType `json:"typ"`
+	AuthVersion uint64    `json:"auth_version"`
 	jwt.RegisteredClaims
 }
 
