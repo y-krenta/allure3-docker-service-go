@@ -279,3 +279,44 @@ func (u *Users) storedUserByName(name string) (storedUser, bool, error) {
 	}
 	return account, found, nil
 }
+
+// ChangePassword verifies the current password and stores the new bcrypt hash
+// and incremented auth version in one transaction on a database opened by OpenUsers.
+func (u *Users) ChangePassword(name, currentPassword, newPassword string) error {
+	return u.db.Update(func(tx *bbolt.Tx) error {
+		bucket := tx.Bucket(usersBucket)
+		key := []byte(name)
+		data := bucket.Get(key)
+		if data == nil {
+			return fmt.Errorf("invalid credentials")
+		}
+
+		var account storedUser
+		if err := json.Unmarshal(data, &account); err != nil {
+			return fmt.Errorf("decode user %q: %w", name, err)
+		}
+
+		if err := bcrypt.CompareHashAndPassword(
+			[]byte(account.PasswordHash), []byte(currentPassword),
+		); err != nil {
+			return fmt.Errorf("invalid credentials")
+		}
+
+		if newPassword == "" {
+			return fmt.Errorf("new password is required")
+		}
+		hash, err := bcrypt.GenerateFromPassword([]byte(newPassword), bcrypt.DefaultCost)
+		if err != nil {
+			return fmt.Errorf("hash new password: %w", err)
+		}
+
+		account.PasswordHash = string(hash)
+		account.AuthVersion++
+
+		updated, err := json.Marshal(account)
+		if err != nil {
+			return fmt.Errorf("encode user %q: %w", name, err)
+		}
+		return bucket.Put(key, updated)
+	})
+}
