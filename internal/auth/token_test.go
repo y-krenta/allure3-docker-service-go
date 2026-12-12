@@ -137,7 +137,7 @@ func TestParseRejects(t *testing.T) {
 }
 
 // TestTokenClaimNames checks the claim names on the wire, the part of a token
-// anyone can decode: the registered ones and our role and typ, with no other
+// anyone can decode: the registered ones and our role, typ and auth_version, with no other
 // field leaking into the payload.
 func TestTokenClaimNames(t *testing.T) {
 	raw, err := newTestTokens().Issue("viewer", RoleViewer, Access)
@@ -150,7 +150,7 @@ func TestTokenClaimNames(t *testing.T) {
 	var claims map[string]any
 	require.NoError(t, json.Unmarshal(payload, &claims))
 
-	assert.ElementsMatch(t, []string{"sub", "role", "typ", "jti", "iat", "exp"}, keys(claims))
+	assert.ElementsMatch(t, []string{"sub", "role", "typ", "auth_version", "jti", "iat", "exp"}, keys(claims))
 	assert.Equal(t, "viewer", claims["sub"])
 	assert.Equal(t, "viewer", claims["role"])
 	assert.Equal(t, "access", claims["typ"])

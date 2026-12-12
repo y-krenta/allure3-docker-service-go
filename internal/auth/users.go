@@ -113,33 +113,41 @@ func configuredPasswordHash(name, password string) ([]byte, error) {
 	return hash, nil
 }
 
-// Check returns the user's role when the password matches. For an unknown
-// login it compares the password against a dummy hash. A database read error
-// also causes authentication to fail.
+// Check returns the user's role if the password matches.
 func (u *Users) Check(name, password string) (Role, bool) {
+	role, _, ok := u.Authenticate(name, password)
+	return role, ok
+}
+
+// Authenticate verifies the password and returns the role and auth version
+// from the same account record. On failure it returns an empty role and version zero.
+func (u *Users) Authenticate(name, password string) (Role, uint64, bool) {
 	var entry user
 	var found bool
+	var version uint64
 
 	if u.db == nil {
 		entry, found = u.byName[name]
+		version = 1
 	} else {
 		account, ok, err := u.storedUserByName(name)
 		if err != nil {
-			return "", false
+			return "", 0, false
 		}
 		found = ok
 		entry = user{role: account.Role, hash: []byte(account.PasswordHash)}
+		version = account.AuthVersion
 	}
 
 	if !found {
 		_ = bcrypt.CompareHashAndPassword(u.dummy, []byte(password))
-		return "", false
+		return "", 0, false
 	}
 
 	if bcrypt.CompareHashAndPassword(entry.hash, []byte(password)) != nil {
-		return "", false
+		return "", 0, false
 	}
-	return entry.role, true
+	return entry.role, version, true
 }
 
 // Role reports the role name is configured with, and false with no role for a
