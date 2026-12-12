@@ -31,8 +31,9 @@ func TestDescribeHeap(t *testing.T) {
 	}
 }
 
-func authConfig() config.Config {
+func authConfig(projectsDir string) config.Config {
 	return config.Config{
+		ProjectsDir:        projectsDir,
 		SecurityEnable:     true,
 		SecurityUser:       "admin",
 		SecurityPass:       "admin-pass",
@@ -49,7 +50,7 @@ func authConfig() config.Config {
 // roles, and tokens are signed with JWT_SECRET_KEY and live for the
 // configured TTLs.
 func TestNewAuth(t *testing.T) {
-	cfg := authConfig()
+	cfg := authConfig(t.TempDir())
 
 	users, tokens, err := newAuth(cfg)
 	require.NoError(t, err)
@@ -73,8 +74,7 @@ func TestNewAuth(t *testing.T) {
 // saved admin credentials when the configured password changes.
 func TestNewAuthPreservesAdminPassword(t *testing.T) {
 	if dir := os.Getenv("TEST_NEW_AUTH_PROJECTS_DIR"); dir != "" {
-		cfg := authConfig()
-		cfg.ProjectsDir = dir
+		cfg := authConfig(dir)
 		original := cfg.SecurityPass
 		second := os.Getenv("TEST_NEW_AUTH_STARTUP") == "second"
 		if second {
@@ -104,7 +104,7 @@ func TestNewAuthPreservesAdminPassword(t *testing.T) {
 // TestNewAuthWithoutViewer checks that with no viewer configured only the
 // admin can log in, and an empty name and password get nobody's role.
 func TestNewAuthWithoutViewer(t *testing.T) {
-	cfg := authConfig()
+	cfg := authConfig(t.TempDir())
 	cfg.SecurityViewerUser = ""
 	cfg.SecurityViewerPass = ""
 
@@ -133,7 +133,7 @@ func TestNewAuthRejectsUnusablePasswords(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			cfg := authConfig()
+			cfg := authConfig(t.TempDir())
 			tt.modify(&cfg)
 
 			_, _, err := newAuth(cfg)
