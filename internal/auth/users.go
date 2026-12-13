@@ -150,23 +150,29 @@ func (u *Users) Authenticate(name, password string) (Role, uint64, bool) {
 	return entry.role, version, true
 }
 
-// Role reports the role name is configured with, and false with no role for a
-// name that is not. It takes no password: it is for a caller that already
-// holds a token issued to name and needs to know whether the user, and which
-// role, still exists - a removed user's refresh token must not outlive them.
-// Unlike Check it is not constant-time, which is safe only because such a
-// token is signed by this service and so names no user it did not have.
+// Role returns the current role for name. It reports false if the account
+// is missing or cannot be read.
 func (u *Users) Role(name string) (Role, bool) {
+	role, _, found := u.RoleAndVersion(name)
+	return role, found
+}
+
+// RoleAndVersion returns the account's current role and auth version.
+// It reports false if the account is missing or cannot be read.
+func (u *Users) RoleAndVersion(name string) (Role, uint64, bool) {
 	if u.db == nil {
 		entry, found := u.byName[name]
-		return entry.role, found
+		if !found {
+			return "", 0, false
+		}
+		return entry.role, 1, true
 	}
 
 	account, found, err := u.storedUserByName(name)
 	if err != nil || !found {
-		return "", false
+		return "", 0, false
 	}
-	return account.Role, true
+	return account.Role, account.AuthVersion, true
 }
 
 var usersBucket = []byte("users")
