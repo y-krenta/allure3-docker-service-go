@@ -272,6 +272,41 @@ func TestLoginRequiresJSON(t *testing.T) {
 	}
 }
 
+// TestAccessAfterPasswordChange checks a protected route with old and fresh access tokens.
+func TestAccessAfterPasswordChange(t *testing.T) {
+	users, err := auth.OpenUsers(filepath.Join(t.TempDir(), "users.db"), time.Second)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = users.Close() })
+	require.NoError(t, users.BootstrapAdmin("alice", "initial-password"))
+	s, _ := newTestServer(t)
+	s.EnableAuth(users, auth.NewTokens([]byte(testSecret), time.Hour, time.Hour), false, nil)
+	h := s.Routes()
+
+	login := func(password string) string {
+		t.Helper()
+		w := postLogin(s, fmt.Sprintf(`{"username":"alice","password":%q}`, password))
+		require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+		var resp loginResponse
+		require.NoError(t, json.Unmarshal(w.Body.Bytes(), &resp))
+		return resp.AccessToken
+	}
+	getProjects := func(token string) *httptest.ResponseRecorder {
+		r := httptest.NewRequest(http.MethodGet, "/projects", nil)
+		r.Header.Set("Authorization", "Bearer "+token)
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, r)
+		return w
+	}
+
+	old := login("initial-password")
+	require.Equal(t, http.StatusOK, getProjects(old).Code)
+	require.NoError(t, users.ChangePassword("alice", "initial-password", "new-password"))
+	w := getProjects(old)
+	assert.Equal(t, http.StatusUnauthorized, w.Code, "old access token")
+	assert.Equal(t, "Bearer", w.Header().Get("WWW-Authenticate"))
+	assert.Equal(t, http.StatusOK, getProjects(login("new-password")).Code, "fresh access token")
+}
+
 // TestRequireRole checks that the role middleware lets a request through only
 // with an access token of an allowed role in a Bearer header: any other token,
 // or none, is a 401 announcing the Bearer scheme, a valid token of another
@@ -282,7 +317,7 @@ func TestRequireRole(t *testing.T) {
 	foreign := auth.NewTokens([]byte("fedcba9876543210fedcba9876543210"), 15*time.Minute, 720*time.Hour)
 
 	issue := func(tk *auth.Tokens, role auth.Role, typ auth.TokenType) string {
-		raw, err := tk.Issue("someone", role, 1, typ)
+		raw, err := tk.Issue(string(role), role, 1, typ)
 		require.NoError(t, err)
 		return raw
 	}
@@ -396,7 +431,7 @@ func TestRoutesRequireRoles(t *testing.T) {
 			require.ElementsMatch(t, slices.Collect(maps.Keys(routes)), served)
 
 			issue := func(role auth.Role) string {
-				raw, err := tokens.Issue("someone", role, 1, auth.Access)
+				raw, err := tokens.Issue(string(role), role, 1, auth.Access)
 				require.NoError(t, err)
 				return raw
 			}
