@@ -240,3 +240,29 @@ func TestBootstrapAdminRequiresInitialCredentials(t *testing.T) {
 		})
 	}
 }
+
+// TestRoleAndVersion checks the account state used to validate signed tokens.
+func TestRoleAndVersion(t *testing.T) {
+	memory := newTestUsers(t)
+	stored := openStoredUsers(t, filepath.Join(t.TempDir(), "users.db"))
+	for name, users := range map[string]*Users{"memory": memory, "stored": stored} {
+		t.Run(name, func(t *testing.T) {
+			require.NoError(t, users.Add("alice", "original-password", RoleViewer))
+			role, version, ok := users.RoleAndVersion("alice")
+			require.True(t, ok)
+			assert.Equal(t, RoleViewer, role)
+			assert.Equal(t, uint64(1), version)
+
+			role, version, ok = users.RoleAndVersion("missing")
+			assert.False(t, ok)
+			assert.Empty(t, role)
+			assert.Zero(t, version)
+		})
+	}
+
+	require.NoError(t, stored.ChangePassword("alice", "original-password", "new-password"))
+	role, version, ok := stored.RoleAndVersion("alice")
+	require.True(t, ok)
+	assert.Equal(t, RoleViewer, role)
+	assert.Equal(t, uint64(2), version)
+}
