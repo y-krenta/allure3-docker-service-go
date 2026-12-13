@@ -50,6 +50,13 @@ func (s *Server) requireRole(allowed ...auth.Role) func(http.Handler) http.Handl
 				return
 			}
 
+			_, version, found := s.users.RoleAndVersion(claims.Subject)
+			if !found || version != claims.AuthVersion {
+				w.Header().Set("WWW-Authenticate", "Bearer")
+				writeError(w, r, http.StatusUnauthorized, "missing or invalid token")
+				return
+			}
+
 			if !slices.Contains(allowed, claims.Role) {
 				writeError(w, r, http.StatusForbidden, "insufficient role")
 				return
