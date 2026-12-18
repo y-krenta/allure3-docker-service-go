@@ -510,6 +510,54 @@ func TestRefreshIssuesAccessToken(t *testing.T) {
 	}
 }
 
+// TestRefreshAfterPasswordChange checks that a password change invalidates
+// an existing refresh token and a fresh login restores token exchange.
+func TestRefreshAfterPasswordChange(t *testing.T) {
+	dir := t.TempDir()
+	users, err := auth.OpenUsers(filepath.Join(dir, "users.db"), time.Second)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = users.Close() })
+	require.NoError(t, users.BootstrapAdmin("alice", "initial-password"))
+	denylist, err := auth.OpenDenylist(filepath.Join(dir, "revoked.db"), time.Second)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = denylist.Close() })
+	tokens := auth.NewTokens([]byte(testSecret), time.Minute, time.Hour)
+	s, _ := newTestServer(t)
+	s.EnableAuth(users, tokens, false, denylist)
+
+	login := func(password string) string {
+		t.Helper()
+		w := postLogin(s, fmt.Sprintf(`{"username":"alice","password":%q}`, password))
+		require.Equal(t, http.StatusOK, w.Code)
+		var resp loginResponse
+		require.NoError(t, json.Unmarshal(w.Body.Bytes(), &resp))
+		require.NotEmpty(t, resp.RefreshToken)
+		return resp.RefreshToken
+	}
+	checkExchange := func(refresh string, version uint64) {
+		t.Helper()
+		w := postRefresh(s, refreshBody(refresh))
+		require.Equal(t, http.StatusOK, w.Code)
+		var resp loginResponse
+		require.NoError(t, json.Unmarshal(w.Body.Bytes(), &resp))
+		access, err := tokens.Parse(resp.AccessToken, auth.Access)
+		require.NoError(t, err)
+		assert.Equal(t, "alice", access.Subject)
+		assert.Equal(t, version, access.AuthVersion)
+	}
+
+	old := login("initial-password")
+	checkExchange(old, 1)
+	require.NoError(t, users.ChangePassword("alice", "initial-password", "new-password"))
+	w := postRefresh(s, refreshBody(old))
+	assert.Equal(t, http.StatusUnauthorized, w.Code, "old refresh token")
+	var fields map[string]json.RawMessage
+	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &fields))
+	_, issued := fields["access_token"]
+	assert.False(t, issued, "stale refresh returned an access_token field")
+	checkExchange(login("new-password"), 2)
+}
+
 // TestRefreshRejectsBadTokens checks that anything but a valid refresh token
 // of a user still configured - an access token, an expired or forged one, a
 // removed user's, none at all - gets the same 401 with a JSON error and no

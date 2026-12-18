@@ -70,16 +70,10 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-// refresh handles POST /auth/refresh: a JSON body with a refresh token gets a
-// new access token, and no new refresh token - the one sent stays valid until
-// it expires. The role comes from the users configured now, not from the
-// token, so a role changed since login takes effect on the next refresh and a
-// removed user's refresh token stops working rather than living out its
-// thirty days.
-//
-// Every refusal - a bad signature, an expired token, an access token sent as
-// a refresh one, a user no longer configured - is the same 401, as in login.
-// The body is read by readJSON like login's, and the response is no-store.
+// refresh exchanges a refresh token for an access token with the account's
+// current role and auth version. A password change invalidates all earlier
+// refresh tokens for the account. Logout revokes an individual refresh token.
+// Invalid, stale and revoked tokens receive the same 401 response.
 func (s *Server) refresh(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		RefreshToken string `json:"refresh_token"`
@@ -89,9 +83,13 @@ func (s *Server) refresh(w http.ResponseWriter, r *http.Request) {
 	}
 
 	claims, err := s.tokens.Parse(req.RefreshToken, auth.Refresh)
-	role, ok := s.users.Role(claims.Subject)
+	if err != nil {
+		writeError(w, r, http.StatusUnauthorized, "invalid refresh token")
+		return
+	}
 
-	if err != nil || !ok {
+	role, version, found := s.users.RoleAndVersion(claims.Subject)
+	if !found || version != claims.AuthVersion {
 		writeError(w, r, http.StatusUnauthorized, "invalid refresh token")
 		return
 	}
@@ -108,7 +106,7 @@ func (s *Server) refresh(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	access, err := s.tokens.Issue(claims.Subject, role, claims.AuthVersion, auth.Access)
+	access, err := s.tokens.Issue(claims.Subject, role, version, auth.Access)
 	if err != nil {
 		slog.Error("failed to issue access token", "err", err)
 		http.Error(w, msgInternalError, http.StatusInternalServerError)
