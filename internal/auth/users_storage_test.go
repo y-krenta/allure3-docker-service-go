@@ -266,3 +266,17 @@ func TestRoleAndVersion(t *testing.T) {
 	assert.Equal(t, RoleViewer, role)
 	assert.Equal(t, uint64(2), version)
 }
+
+// TestChangePasswordInvalidCredentials distinguishes rejected credentials from storage failures.
+func TestChangePasswordInvalidCredentials(t *testing.T) {
+	users := openStoredUsers(t, filepath.Join(t.TempDir(), "users.db"))
+	require.NoError(t, users.BootstrapAdmin("alice", "original-password"))
+
+	assert.ErrorIs(t, users.ChangePassword("alice", "wrong-password", "replacement"), ErrInvalidCredentials)
+	assert.ErrorIs(t, users.ChangePassword("missing", "original-password", "replacement"), ErrInvalidCredentials)
+
+	require.NoError(t, users.Close())
+	err := users.ChangePassword("alice", "original-password", "replacement")
+	require.Error(t, err)
+	assert.NotErrorIs(t, err, ErrInvalidCredentials)
+}
