@@ -1,6 +1,7 @@
 package httpapi
 
 import (
+	"context"
 	"log/slog"
 	"net/http"
 	"slices"
@@ -10,6 +11,9 @@ import (
 	"github.com/google/uuid"
 	"github.com/y-krenta/allure3-docker-service-go/internal/auth"
 )
+
+// subjectKey identifies the authenticated username in the request context.
+type subjectKey struct{}
 
 // requestID generates a UUIDv7 per request, echoes it back as the
 // X-Request-ID header and adds it as request_id to httplog's line for the
@@ -31,13 +35,10 @@ func requestID(next http.Handler) http.Handler {
 
 }
 
-// requireRole returns middleware that lets a request through to next only with
-// an access token of one of the allowed roles, sent as Authorization: Bearer.
-// No token, or one that is not a valid access token - forged, expired, a
-// refresh token, under another scheme - is a 401 carrying the
-// WWW-Authenticate challenge RFC 6750 requires, and does not say which: the
-// client has only to log in again. A valid token of another role is a 403,
-// which logging in again as the same user would not change.
+// requireRole verifies the Bearer access token and the account's auth version.
+// It returns 401 with a Bearer challenge for missing or invalid credentials
+// and 403 for a role outside allowed. On success, it passes the verified
+// username to the next handler under subjectKey{} in the request context.
 func (s *Server) requireRole(allowed ...auth.Role) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -47,22 +48,27 @@ func (s *Server) requireRole(allowed ...auth.Role) func(http.Handler) http.Handl
 			if err != nil || !strings.EqualFold(scheme, "Bearer") {
 				w.Header().Set("WWW-Authenticate", "Bearer")
 				writeError(w, r, http.StatusUnauthorized, "missing or invalid token")
+
 				return
 			}
 
 			_, version, found := s.users.RoleAndVersion(claims.Subject)
+
 			if !found || version != claims.AuthVersion {
 				w.Header().Set("WWW-Authenticate", "Bearer")
 				writeError(w, r, http.StatusUnauthorized, "missing or invalid token")
+
 				return
 			}
 
 			if !slices.Contains(allowed, claims.Role) {
 				writeError(w, r, http.StatusForbidden, "insufficient role")
+
 				return
 			}
 
-			next.ServeHTTP(w, r)
+			ctx := context.WithValue(r.Context(), subjectKey{}, claims.Subject)
+			next.ServeHTTP(w, r.WithContext(ctx))
 		})
 	}
 }
