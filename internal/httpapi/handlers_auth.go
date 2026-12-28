@@ -1,6 +1,7 @@
 package httpapi
 
 import (
+	"errors"
 	"log/slog"
 	"net/http"
 
@@ -139,6 +140,57 @@ func (s *Server) logout(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		slog.Error("failed to revoke refresh token", "err", err)
 		http.Error(w, msgInternalError, http.StatusInternalServerError)
+		return
+	}
+
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// changePassword changes the password of the user identified by requireRole.
+// A successful change invalidates earlier access and refresh tokens and
+// returns 204 without issuing replacements.
+func (s *Server) changePassword(w http.ResponseWriter, r *http.Request) {
+	username, ok := r.Context().Value(subjectKey{}).(string)
+
+	if !ok || username == "" {
+		slog.Error("missing authenticated username in request context")
+		http.Error(w, msgInternalError, http.StatusInternalServerError)
+
+		return
+	}
+
+	var req struct {
+		CurrentPassword string `json:"current_password"`
+		NewPassword     string `json:"new_password"`
+	}
+
+	if !readJSON(w, r, maxAuthBodyBytes, &req) {
+		return
+	}
+
+	err := s.users.ChangePassword(
+		username,
+		req.CurrentPassword,
+		req.NewPassword,
+	)
+
+	if errors.Is(err, auth.ErrInvalidCredentials) {
+		w.Header().Set("WWW-Authenticate", "Bearer")
+		writeError(w, r, http.StatusUnauthorized, "invalid credentials")
+
+		return
+	}
+
+	if errors.Is(err, auth.ErrInvalidNewPassword) {
+		writeError(w, r, http.StatusBadRequest, "new password must be between 1 and 72 bytes")
+
+		return
+	}
+
+	if err != nil {
+		slog.Error("failed to change password", "err", err)
+		http.Error(w, msgInternalError, http.StatusInternalServerError)
+
 		return
 	}
 

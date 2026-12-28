@@ -13,37 +13,27 @@ import (
 
 // Base paths for the route groups registered in Routes.
 const (
-	projectsEndpoint = "/projects"
-	healthEndpoint   = "/health"
-	configEndpoint   = "/config"
-	versionEndpoint  = "/version"
-	loginEndpoint    = "/auth/login"
-	refreshEndpoint  = "/auth/refresh"
-	logoutEndpoint   = "/auth/logout"
+	projectsEndpoint       = "/projects"
+	healthEndpoint         = "/health"
+	configEndpoint         = "/config"
+	versionEndpoint        = "/version"
+	loginEndpoint          = "/auth/login"
+	refreshEndpoint        = "/auth/refresh"
+	logoutEndpoint         = "/auth/logout"
+	changePasswordEndpoint = "/auth/change-password"
 )
 
-// Routes builds the HTTP handler for the whole service: it registers every
-// route (see the HTTP API section of README.md for request/response examples)
-// behind this middleware, outer to inner:
+// Routes builds the service's HTTP handler. Request logging wraps request ID
+// assignment and cross-origin protection. CleanPath runs before GetHead so
+// HEAD requests use the same normalized paths as GET requests.
 //
-//   - httplog writes one log line per request and turns a panic into 500;
-//   - requestID adds the request ID to that line, which only works from
-//     inside httplog;
-//   - CleanPath routes on the cleaned path, so "//projects" still matches;
-//   - GetHead answers HEAD on GET routes. It must come after CleanPath, which
-//     skips cleaning once GetHead has set the route path.
+// Health checks are public. Without authentication, project routes are open
+// and /auth routes are absent. With authentication, only admins can modify
+// projects. Admins and viewers can read them, as can anonymous callers when
+// public reads are enabled.
 //
-// The login and refresh routes exist only on a Server that EnableAuth was
-// called on. Without auth they answer 404 like any unknown path, rather than
-// reaching a handler with no users to check against. Both sit outside the
-// role groups: login has no token yet, and refresh carries a refresh token,
-// which requireRole would refuse as not an access one.
-//
-// With auth, every other route sits in one of two groups. Every GET but
-// health is for a viewer or an admin; every POST and DELETE, being all that
-// changes data, for an admin alone. With public reads the GET group carries
-// no middleware, so a token sent there is not even read. Without auth neither
-// group does and every route is open.
+// Login, refresh and logout validate their own credentials. Password changes
+// always require an admin or viewer access token, even with public reads.
 func (s *Server) Routes() http.Handler {
 	r := chi.NewRouter()
 	csrf := http.NewCrossOriginProtection()
@@ -60,10 +50,13 @@ func (s *Server) Routes() http.Handler {
 	)
 
 	r.Get(healthEndpoint, s.healthCheck)
+
 	if s.users != nil {
 		r.Post(loginEndpoint, s.login)
 		r.Post(refreshEndpoint, s.refresh)
 		r.Post(logoutEndpoint, s.logout)
+		r.With(s.requireRole(auth.RoleAdmin, auth.RoleViewer)).
+			Post(changePasswordEndpoint, s.changePassword)
 	}
 
 	r.Group(func(r chi.Router) {
@@ -84,13 +77,11 @@ func (s *Server) Routes() http.Handler {
 		if s.tokens != nil {
 			r.Use(s.requireRole(auth.RoleAdmin))
 		}
-
 		r.Post(projectsEndpoint, s.createProject)
 		r.Post(projectsEndpoint+"/{id}/results", s.sendResults)
 		r.Post(projectsEndpoint+"/{id}/generation", s.startGeneration)
 		r.Post(projectsEndpoint+"/{id}/history/clean", s.clearHistory)
 		r.Post(projectsEndpoint+"/{id}/history/seed", s.seedHistory)
-
 		r.Delete(projectsEndpoint+"/{id}", s.deleteProject)
 		r.Delete(projectsEndpoint+"/{id}/results", s.clearResults)
 	})
