@@ -17,6 +17,9 @@ import (
 // ErrInvalidCredentials indicates an unknown user or an incorrect password.
 var ErrInvalidCredentials = errors.New("invalid credentials")
 
+// ErrInvalidNewPassword indicates an empty password or one exceeding bcrypt's limit.
+var ErrInvalidNewPassword = errors.New("invalid new password")
+
 // user is one account as Users keeps it: never the password, only its hash.
 type user struct {
 	role Role
@@ -298,9 +301,11 @@ func (u *Users) storedUserByName(name string) (storedUser, bool, error) {
 	return account, found, nil
 }
 
-// ChangePassword verifies the current password and stores the new bcrypt hash
-// and incremented auth version in one transaction on a database opened by OpenUsers.
-// It returns ErrInvalidCredentials if the user is missing or bcrypt verification fails.
+// ChangePassword verifies the current password and atomically updates the
+// bcrypt hash and auth version in a database opened by OpenUsers.
+// It returns ErrInvalidCredentials for an unknown user or a password mismatch
+// and ErrInvalidNewPassword for an empty new password or one exceeding 72 bytes.
+// Other bcrypt errors are wrapped so callers can inspect the cause.
 func (u *Users) ChangePassword(name, currentPassword, newPassword string) error {
 	return u.db.Update(func(tx *bbolt.Tx) error {
 		bucket := tx.Bucket(usersBucket)
@@ -317,17 +322,31 @@ func (u *Users) ChangePassword(name, currentPassword, newPassword string) error 
 			return fmt.Errorf("decode user %q: %w", name, err)
 		}
 
-		if err := bcrypt.CompareHashAndPassword(
-			[]byte(account.PasswordHash), []byte(currentPassword),
-		); err != nil {
+		err := bcrypt.CompareHashAndPassword(
+			[]byte(account.PasswordHash),
+			[]byte(currentPassword),
+		)
+
+		if errors.Is(err, bcrypt.ErrMismatchedHashAndPassword) {
 			return ErrInvalidCredentials
 		}
 
-		if newPassword == "" {
-			return fmt.Errorf("new password is required")
+		if err != nil {
+			return fmt.Errorf("verify current password: %w", err)
 		}
 
-		hash, err := bcrypt.GenerateFromPassword([]byte(newPassword), bcrypt.DefaultCost)
+		if newPassword == "" {
+			return ErrInvalidNewPassword
+		}
+
+		hash, err := bcrypt.GenerateFromPassword(
+			[]byte(newPassword),
+			bcrypt.DefaultCost,
+		)
+
+		if errors.Is(err, bcrypt.ErrPasswordTooLong) {
+			return ErrInvalidNewPassword
+		}
 
 		if err != nil {
 			return fmt.Errorf("hash new password: %w", err)

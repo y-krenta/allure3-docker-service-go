@@ -373,23 +373,21 @@ func TestRequireRole(t *testing.T) {
 	}
 }
 
-// TestRoutesRequireRoles checks that with auth enabled each route lets in only
-// the callers its group allows: health and login anyone, every other GET a
-// viewer or an admin, every POST and DELETE an admin alone - and that with
-// public reads every GET is open to anyone while writing still takes an
-// admin. The table has to name every route the router serves, so that a new
-// one cannot land outside the groups unnoticed.
+// TestRoutesRequireRoles checks every registered route in both public read modes.
+// Password changes always require an authenticated viewer or admin.
 func TestRoutesRequireRoles(t *testing.T) {
 	const (
 		public = "public"
 		read   = "read"
 		write  = "write"
+		self   = "self"
 	)
 	routes := map[string]string{
 		"GET /health":                       public,
 		"POST /auth/login":                  public,
 		"POST /auth/refresh":                public,
 		"POST /auth/logout":                 public,
+		"POST /auth/change-password":        self,
 		"GET /projects":                     read,
 		"GET /config":                       read,
 		"GET /version":                      read,
@@ -441,8 +439,8 @@ func TestRoutesRequireRoles(t *testing.T) {
 				allowed []string
 			}{
 				{"anonymous", "", m.anonymous},
-				{"viewer", issue(auth.RoleViewer), []string{public, read}},
-				{"admin", issue(auth.RoleAdmin), []string{public, read, write}},
+				{"viewer", issue(auth.RoleViewer), []string{public, read, self}},
+				{"admin", issue(auth.RoleAdmin), []string{public, read, write, self}},
 			}
 
 			for route, group := range routes {
