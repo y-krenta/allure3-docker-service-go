@@ -9,11 +9,13 @@ import (
 	"os"
 	"os/exec"
 	"os/signal"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"syscall"
 	"time"
 
+	"github.com/y-krenta/allure3-docker-service-go/internal/auth"
 	"github.com/y-krenta/allure3-docker-service-go/internal/config"
 	"github.com/y-krenta/allure3-docker-service-go/internal/httpapi"
 	"github.com/y-krenta/allure3-docker-service-go/internal/projects"
@@ -51,10 +53,12 @@ const shutdownTimeout = 25 * time.Second
 var serviceVersion = "dev"
 
 func main() {
-	cfg := config.Load()
-	if cfg.SecurityEnable {
-		log.Fatal("SECURITY_ENABLED is not supported")
+	cfg, err := config.Load()
+	if err != nil {
+		log.Fatalf("invalid configuration:\n%v", err)
 	}
+	checkInterval := time.Duration(cfg.CheckResultsEverySeconds) * time.Second
+
 	if cfg.TLS {
 		log.Fatal("TLS is not supported")
 	}
@@ -121,14 +125,60 @@ func main() {
 	watchDone := make(chan struct{})
 	go func() {
 		defer close(watchDone)
-		watcher.Run(watchCtx, cfg.ProjectsDir, cfg.CheckResultsInterval, reports.Start)
+		watcher.Run(
+			watchCtx,
+			cfg.ProjectsDir,
+			checkInterval,
+			reports.Start,
+		)
 	}()
 
 	s := httpapi.NewServer(cfg.ProjectsDir, reports, httpapi.RuntimeConfig{
 		KeepHistory:       cfg.KeepHistory,
 		KeepHistoryLatest: cfg.KeepHistoryLatest,
-		CheckResultsEvery: cfg.CheckResultsInterval,
+		CheckResultsEvery: checkInterval,
 	}, httpapi.Versions{Allure: allureVersion, Service: serviceVersion})
+
+	if cfg.SecurityEnable {
+		users, tokens, err := newAuth(cfg)
+		if err != nil {
+			log.Fatalf("invalid security configuration: %v", err)
+		}
+
+		defer func() {
+			if err := users.Close(); err != nil {
+				log.Printf("close auth users: %v", err)
+			}
+		}()
+
+		if u.Scheme == "http" {
+			log.Printf("[WARN] SECURITY_ENABLED with an http:// PUBLIC_BASE_URL: passwords and tokens cross the network unencrypted")
+		}
+
+		denylistPath := filepath.Join(cfg.ProjectsDir, ".auth", "revoked.db")
+		denylist, err := auth.OpenDenylist(denylistPath, time.Second)
+		if err != nil {
+			log.Fatalf("open auth denylist: %v", err)
+		}
+		purgeCtx, stopPurge := context.WithCancel(context.Background())
+		purgeDone := make(chan struct{})
+
+		go func() {
+			defer close(purgeDone)
+			denylist.RunPurge(purgeCtx, time.Hour)
+		}()
+
+		defer func() {
+			stopPurge()
+			<-purgeDone
+
+			if err := denylist.Close(); err != nil {
+				log.Printf("close auth denylist: %v", err)
+			}
+		}()
+
+		s.EnableAuth(users, tokens, cfg.MakeViewerEndpointsPublic, denylist)
+	}
 
 	srv := &http.Server{
 		Addr:              ":" + cfg.Port,
@@ -170,4 +220,27 @@ func describeHeap(mb int) string {
 		return "left to Node"
 	}
 	return strconv.Itoa(mb) + " MB"
+}
+
+func newAuth(cfg config.Config) (*auth.Users, *auth.Tokens, error) {
+	path := filepath.Join(cfg.ProjectsDir, ".auth", "users.db")
+	users, err := auth.OpenUsers(path, time.Second)
+	if err != nil {
+		return nil, nil, err
+	}
+
+	if err := users.BootstrapAdmin(cfg.SecurityUser, cfg.SecurityPass); err != nil {
+		_ = users.Close()
+		return nil, nil, err
+	}
+
+	if cfg.SecurityViewerUser != "" {
+		if err := users.Add(cfg.SecurityViewerUser, cfg.SecurityViewerPass, auth.RoleViewer); err != nil {
+			_ = users.Close()
+			return nil, nil, err
+		}
+	}
+
+	tokens := auth.NewTokens([]byte(cfg.JWTSecretKey), cfg.AccessTokenTTL, cfg.RefreshTokenTTL)
+	return users, tokens, nil
 }

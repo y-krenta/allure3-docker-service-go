@@ -1,43 +1,92 @@
 package httpapi
 
 import (
+	"log/slog"
 	"net/http"
+
+	"github.com/go-chi/chi/v5"
+	"github.com/go-chi/chi/v5/middleware"
+	"github.com/go-chi/httplog/v3"
+
+	"github.com/y-krenta/allure3-docker-service-go/internal/auth"
 )
 
 // Base paths for the route groups registered in Routes.
 const (
-	projectsEndpoint = "/projects"
-	healthEndpoint   = "/health"
-	configEndpoint   = "/config"
-	versionEndpoint  = "/version"
+	projectsEndpoint       = "/projects"
+	healthEndpoint         = "/health"
+	configEndpoint         = "/config"
+	versionEndpoint        = "/version"
+	loginEndpoint          = "/auth/login"
+	refreshEndpoint        = "/auth/refresh"
+	logoutEndpoint         = "/auth/logout"
+	changePasswordEndpoint = "/auth/change-password"
 )
 
-// Routes builds the HTTP handler for the whole service: it registers every
-// route (see the HTTP API section of README.md for request/response examples)
-// and wraps the mux with the recoverer, requestID and logger middleware, in
-// that outer-to-inner order.
+// Routes builds the service's HTTP handler. Request logging wraps request ID
+// assignment and cross-origin protection. CleanPath runs before GetHead so
+// HEAD requests use the same normalized paths as GET requests.
+//
+// Health checks are public. Without authentication, project routes are open
+// and /auth routes are absent. With authentication, only admins can modify
+// projects. Admins and viewers can read them, as can anonymous callers when
+// public reads are enabled.
+//
+// Login, refresh and logout validate their own credentials. Password changes
+// always require an admin or viewer access token, even with public reads.
 func (s *Server) Routes() http.Handler {
-	r := http.NewServeMux()
+	r := chi.NewRouter()
+	csrf := http.NewCrossOriginProtection()
 
-	r.HandleFunc("GET "+healthEndpoint, s.healthCheck)
-	r.HandleFunc("GET "+projectsEndpoint, s.listProjects)
-	r.HandleFunc("GET "+configEndpoint, s.getConfig)
-	r.HandleFunc("GET "+versionEndpoint, s.getVersion)
-	r.HandleFunc("GET "+projectsEndpoint+"/{id}", s.getProject)
-	r.HandleFunc("GET "+projectsEndpoint+"/{id}/reports/{path...}", s.serveProjectReport)
-	r.HandleFunc("GET "+projectsEndpoint+"/{id}/generation", s.generationStatus)
-	r.HandleFunc("GET "+projectsEndpoint+"/{id}/report/export", s.exportReport)
-	r.HandleFunc("GET "+projectsEndpoint+"/{id}/latest-report", s.latestReport)
+	r.Use(
+		httplog.RequestLogger(slog.Default(), &httplog.Options{
+			RecoverPanics: true,
+			Schema:        httplog.SchemaECS,
+		}),
+		requestID,
+		csrf.Handler,
+		middleware.CleanPath,
+		middleware.GetHead,
+	)
 
-	r.HandleFunc("POST "+projectsEndpoint, s.createProject)
-	r.HandleFunc("POST "+projectsEndpoint+"/{id}/results", s.sendResults)
-	r.HandleFunc("POST "+projectsEndpoint+"/{id}/generation", s.startGeneration)
-	r.HandleFunc("POST "+projectsEndpoint+"/{id}/history/clean", s.clearHistory)
-	r.HandleFunc("POST "+projectsEndpoint+"/{id}/history/seed", s.seedHistory)
+	r.Get(healthEndpoint, s.healthCheck)
 
-	r.HandleFunc("DELETE "+projectsEndpoint+"/{id}", s.deleteProject)
-	r.HandleFunc("DELETE "+projectsEndpoint+"/{id}/results", s.clearResults)
-	return recoverer(requestID(logger(r)))
+	if s.users != nil {
+		r.Post(loginEndpoint, s.login)
+		r.Post(refreshEndpoint, s.refresh)
+		r.Post(logoutEndpoint, s.logout)
+		r.With(s.requireRole(auth.RoleAdmin, auth.RoleViewer)).
+			Post(changePasswordEndpoint, s.changePassword)
+	}
+
+	r.Group(func(r chi.Router) {
+		if s.tokens != nil && !s.publicReads {
+			r.Use(s.requireRole(auth.RoleAdmin, auth.RoleViewer))
+		}
+		r.Get(projectsEndpoint, s.listProjects)
+		r.Get(configEndpoint, s.getConfig)
+		r.Get(versionEndpoint, s.getVersion)
+		r.Get(projectsEndpoint+"/{id}", s.getProject)
+		r.Get(projectsEndpoint+"/{id}/reports/*", s.serveProjectReport)
+		r.Get(projectsEndpoint+"/{id}/generation", s.generationStatus)
+		r.Get(projectsEndpoint+"/{id}/report/export", s.exportReport)
+		r.Get(projectsEndpoint+"/{id}/latest-report", s.latestReport)
+	})
+
+	r.Group(func(r chi.Router) {
+		if s.tokens != nil {
+			r.Use(s.requireRole(auth.RoleAdmin))
+		}
+		r.Post(projectsEndpoint, s.createProject)
+		r.Post(projectsEndpoint+"/{id}/results", s.sendResults)
+		r.Post(projectsEndpoint+"/{id}/generation", s.startGeneration)
+		r.Post(projectsEndpoint+"/{id}/history/clean", s.clearHistory)
+		r.Post(projectsEndpoint+"/{id}/history/seed", s.seedHistory)
+		r.Delete(projectsEndpoint+"/{id}", s.deleteProject)
+		r.Delete(projectsEndpoint+"/{id}/results", s.clearResults)
+	})
+
+	return r
 }
 
 // healthCheck reports service liveness. GET /health, no params, always 200.
